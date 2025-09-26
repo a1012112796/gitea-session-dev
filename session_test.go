@@ -28,7 +28,9 @@ import (
 func Test_Sessioner(t *testing.T) {
 	Convey("Use session middleware", t, func() {
 		c := chi.NewRouter()
-		c.Use(Sessioner())
+		sessioner, err := Sessioner()
+		So(err, ShouldBeNil)
+		c.Use(sessioner)
 		c.Get("/", func(resp http.ResponseWriter, req *http.Request) {})
 
 		resp := httptest.NewRecorder()
@@ -39,14 +41,10 @@ func Test_Sessioner(t *testing.T) {
 
 	Convey("Register invalid provider", t, func() {
 		Convey("Provider not exists", func() {
-			defer func() {
-				So(recover(), ShouldNotBeNil)
-			}()
-
-			c := chi.NewRouter()
-			c.Use(Sessioner(Options{
+			_, err := Sessioner(Options{
 				Provider: "fake",
-			}))
+			})
+			So(err, ShouldNotBeNil)
 		})
 
 		Convey("Provider value is nil", func() {
@@ -70,7 +68,9 @@ func Test_Sessioner(t *testing.T) {
 func testProvider(opt Options) {
 	Convey("Basic operation", func() {
 		c := chi.NewRouter()
-		c.Use(Sessioner(opt))
+		sessioner, err := Sessioner(opt)
+		So(err, ShouldBeNil)
+		c.Use(sessioner)
 		var initialSid string
 
 		c.Get("/", func(resp http.ResponseWriter, req *http.Request) {
@@ -140,7 +140,9 @@ func testProvider(opt Options) {
 
 	Convey("Regenrate empty session", func() {
 		c := chi.NewRouter()
-		c.Use(Sessioner(opt))
+		sessioner, err := Sessioner(opt)
+		So(err, ShouldBeNil)
+		c.Use(sessioner)
 		c.Get("/", func(resp http.ResponseWriter, req *http.Request) {
 			sess := GetSession(req)
 			raw, err := sess.RegenerateID(resp, req)
@@ -159,7 +161,9 @@ func testProvider(opt Options) {
 		c := chi.NewRouter()
 		opt2 := opt
 		opt2.Gclifetime = 1
-		c.Use(Sessioner(opt2))
+		sessioner, err := Sessioner(opt2)
+		So(err, ShouldBeNil)
+		c.Use(sessioner)
 
 		c.Get("/", func(resp http.ResponseWriter, req *http.Request) {
 			sess := GetSession(req)
@@ -174,7 +178,9 @@ func testProvider(opt Options) {
 
 			time.Sleep(2 * time.Second)
 			sess.GC()
-			So(sess.Count(), ShouldEqual, 0)
+			count, err := sess.Count()
+			So(count, ShouldEqual, 0)
+			So(err, ShouldBeNil)
 		})
 
 		resp := httptest.NewRecorder()
@@ -185,7 +191,9 @@ func testProvider(opt Options) {
 
 	Convey("Detect invalid sid", func() {
 		c := chi.NewRouter()
-		c.Use(Sessioner(opt))
+		sessioner, err := Sessioner(opt)
+		So(err, ShouldBeNil)
+		c.Use(sessioner)
 		c.Get("/", func(resp http.ResponseWriter, req *http.Request) {
 			sess := GetSession(req)
 			raw, err := sess.Read("../session/ad2c7e3cbecfcf486")

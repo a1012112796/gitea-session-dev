@@ -16,6 +16,7 @@
 package session
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -122,10 +123,12 @@ func (p *MemcacheProvider) Init(expire int64, connStrs string) error {
 
 // Read returns raw session store by session ID.
 func (p *MemcacheProvider) Read(sid string) (session.RawStore, error) {
-	if !p.Exist(sid) {
+	if exist, err := p.Exist(sid); err == nil && !exist {
 		if err := p.c.Set(NewItem(sid, []byte(""), p.expire)); err != nil {
 			return nil, err
 		}
+	} else if err != nil {
+		return nil, err
 	}
 
 	var kv map[interface{}]interface{}
@@ -146,9 +149,15 @@ func (p *MemcacheProvider) Read(sid string) (session.RawStore, error) {
 }
 
 // Exist returns true if session with given ID exists.
-func (p *MemcacheProvider) Exist(sid string) bool {
+func (p *MemcacheProvider) Exist(sid string) (bool, error) {
 	_, err := p.c.Get(sid)
-	return err == nil
+	if err != nil {
+		if errors.Is(err, memcache.ErrCacheMiss) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 // Destroy deletes a session by session ID.
@@ -158,12 +167,14 @@ func (p *MemcacheProvider) Destroy(sid string) error {
 
 // Regenerate regenerates a session store from old session ID to new one.
 func (p *MemcacheProvider) Regenerate(oldsid, sid string) (_ session.RawStore, err error) {
-	if p.Exist(sid) {
+	if exist, err := p.Exist(sid); err == nil && exist {
 		return nil, fmt.Errorf("new sid '%s' already exists", sid)
+	} else if err != nil {
+		return nil, err
 	}
 
 	item := NewItem(sid, []byte(""), p.expire)
-	if p.Exist(oldsid) {
+	if exist, err := p.Exist(oldsid); err == nil && exist {
 		item, err = p.c.Get(oldsid)
 		if err != nil {
 			return nil, err
@@ -171,6 +182,8 @@ func (p *MemcacheProvider) Regenerate(oldsid, sid string) (_ session.RawStore, e
 			return nil, err
 		}
 		item.Key = sid
+	} else if err != nil {
+		return nil, err
 	}
 	if err = p.c.Set(item); err != nil {
 		return nil, err
@@ -190,9 +203,9 @@ func (p *MemcacheProvider) Regenerate(oldsid, sid string) (_ session.RawStore, e
 }
 
 // Count counts and returns number of sessions.
-func (p *MemcacheProvider) Count() int {
+func (p *MemcacheProvider) Count() (int, error) {
 	// FIXME: how come this library does not have Stats method?
-	return -1
+	return -1, nil
 }
 
 // GC calls GC to clean expired sessions.

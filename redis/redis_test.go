@@ -33,7 +33,9 @@ func Test_RedisProvider(t *testing.T) {
 
 		Convey("Basic operation", func() {
 			c := chi.NewRouter()
-			c.Use(session.Sessioner(opt))
+			sessioner, err := session.Sessioner(opt)
+			So(err, ShouldBeNil)
+			c.Use(sessioner)
 
 			c.Get("/", func(resp http.ResponseWriter, req *http.Request) {
 				sess := session.GetSession(req)
@@ -92,7 +94,9 @@ func Test_RedisProvider(t *testing.T) {
 
 		Convey("Regenrate empty session", func() {
 			c := chi.NewRouter()
-			c.Use(session.Sessioner(opt))
+			sessioner, err := session.Sessioner(opt)
+			So(err, ShouldBeNil)
+			c.Use(sessioner)
 			c.Get("/", func(resp http.ResponseWriter, req *http.Request) {
 				sess := session.GetSession(req)
 				raw, err := sess.RegenerateID(resp, req)

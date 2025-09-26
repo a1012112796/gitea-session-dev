@@ -60,7 +60,7 @@ type Store interface {
 	// RegenerateID regenerates a session store from old session ID to new one.
 	RegenerateID(http.ResponseWriter, *http.Request) (RawStore, error)
 	// Count counts and returns number of sessions.
-	Count() int
+	Count() (int, error)
 	// GC calls GC to clean expired sessions.
 	GC()
 }
@@ -232,11 +232,11 @@ func NewCookie(name string, value string, others ...interface{}) *http.Cookie {
 
 // Sessioner is a middleware that maps a session.SessionStore service into the Macaron handler chain.
 // An single variadic session.Options struct can be optionally provided to configure.
-func Sessioner(options ...Options) func(next http.Handler) http.Handler {
+func Sessioner(options ...Options) (func(next http.Handler) http.Handler, error) {
 	opt := PrepareOptions(options)
 	manager, err := NewManager(opt.Provider, opt)
 	if err != nil {
-		panic(err)
+		return nil, err
 	}
 	go manager.startGC()
 
@@ -247,7 +247,7 @@ func Sessioner(options ...Options) func(next http.Handler) http.Handler {
 				panic("session(start): " + err.Error())
 			}
 
-			var s = store{
+			s := store{
 				RawStore: sess,
 				Manager:  manager,
 			}
@@ -264,7 +264,7 @@ func Sessioner(options ...Options) func(next http.Handler) http.Handler {
 				panic("session(release): " + err.Error())
 			}
 		})
-	}
+	}, nil
 }
 
 // GetSession returns session store
@@ -301,13 +301,13 @@ type Provider interface {
 	// Read returns raw session store by session ID.
 	Read(sid string) (RawStore, error)
 	// Exist returns true if session with given ID exists.
-	Exist(sid string) bool
+	Exist(sid string) (bool, error)
 	// Destroy deletes a session by session ID.
 	Destroy(sid string) error
 	// Regenerate regenerates a session store from old session ID to new one.
 	Regenerate(oldsid, sid string) (RawStore, error)
 	// Count counts and returns number of sessions.
-	Count() int
+	Count() (int, error)
 	// GC calls GC to clean expired sessions.
 	GC()
 }
@@ -395,8 +395,12 @@ func (m *Manager) validSessionID(sid string) (bool, error) {
 func (m *Manager) Start(resp http.ResponseWriter, req *http.Request) (RawStore, error) {
 	sid := GetCookie(req, m.opt.CookieName)
 	valid, _ := m.validSessionID(sid)
-	if len(sid) > 0 && valid && m.provider.Exist(sid) {
-		return m.provider.Read(sid)
+	if len(sid) > 0 && valid {
+		if exist, err := m.provider.Exist(sid); err == nil && exist {
+			return m.provider.Read(sid)
+		} else if err != nil {
+			return nil, err
+		}
 	}
 
 	sid = m.sessionID()
@@ -490,7 +494,7 @@ func (m *Manager) RegenerateID(resp http.ResponseWriter, req *http.Request) (ses
 }
 
 // Count counts and returns number of sessions.
-func (m *Manager) Count() int {
+func (m *Manager) Count() (int, error) {
 	return m.provider.Count()
 }
 

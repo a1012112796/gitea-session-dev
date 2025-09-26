@@ -146,13 +146,13 @@ func (p *MysqlProvider) Read(sid string) (session.RawStore, error) {
 }
 
 // Exist returns true if session with given ID exists.
-func (p *MysqlProvider) Exist(sid string) bool {
+func (p *MysqlProvider) Exist(sid string) (bool, error) {
 	var data []byte
 	err := p.c.QueryRow("SELECT data FROM session WHERE `key`=?", sid).Scan(&data)
 	if err != nil && err != sql.ErrNoRows {
-		panic("session/mysql: error checking existence: " + err.Error())
+		return false, fmt.Errorf("session/mysql: error checking existence: %w", err)
 	}
-	return err != sql.ErrNoRows
+	return err != sql.ErrNoRows, nil
 }
 
 // Destroy deletes a session by session ID.
@@ -163,15 +163,19 @@ func (p *MysqlProvider) Destroy(sid string) error {
 
 // Regenerate regenerates a session store from old session ID to new one.
 func (p *MysqlProvider) Regenerate(oldsid, sid string) (_ session.RawStore, err error) {
-	if p.Exist(sid) {
+	if exist, err := p.Exist(sid); err == nil && exist {
 		return nil, fmt.Errorf("new sid '%s' already exists", sid)
+	} else if err != nil {
+		return nil, err
 	}
 
-	if !p.Exist(oldsid) {
+	if exist, err := p.Exist(oldsid); err == nil && !exist {
 		if _, err = p.c.Exec("INSERT INTO session(`key`,data,expiry) VALUES(?,?,?)",
 			oldsid, "", time.Now().Unix()); err != nil {
 			return nil, err
 		}
+	} else if err != nil {
+		return nil, err
 	}
 
 	if _, err = p.c.Exec("UPDATE session SET `key`=? WHERE `key`=?", sid, oldsid); err != nil {
@@ -182,11 +186,11 @@ func (p *MysqlProvider) Regenerate(oldsid, sid string) (_ session.RawStore, err 
 }
 
 // Count counts and returns number of sessions.
-func (p *MysqlProvider) Count() (total int) {
-	if err := p.c.QueryRow("SELECT COUNT(*) AS NUM FROM session").Scan(&total); err != nil {
-		panic("session/mysql: error counting records: " + err.Error())
+func (p *MysqlProvider) Count() (total int, err error) {
+	if err = p.c.QueryRow("SELECT COUNT(*) AS NUM FROM session").Scan(&total); err != nil {
+		return 0, fmt.Errorf("session/mysql: error counting records: %w", err)
 	}
-	return total
+	return total, nil
 }
 
 // GC calls GC to clean expired sessions.

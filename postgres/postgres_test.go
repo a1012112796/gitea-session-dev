@@ -34,7 +34,9 @@ func Test_PostgresProvider(t *testing.T) {
 
 		Convey("Basic operation", func() {
 			c := chi.NewRouter()
-			c.Use(session.Sessioner(opt))
+			sessioner, err := session.Sessioner(opt)
+			So(err, ShouldBeNil)
+			c.Use(sessioner)
 
 			c.Get("/", func(resp http.ResponseWriter, req *http.Request) {
 				sess := session.GetSession(req)
@@ -94,7 +96,9 @@ func Test_PostgresProvider(t *testing.T) {
 
 		Convey("Regenrate empty session", func() {
 			c := chi.NewRouter()
-			c.Use(session.Sessioner(opt))
+			sessioner, err := session.Sessioner(opt)
+			So(err, ShouldBeNil)
+			c.Use(sessioner)
 			c.Get("/", func(resp http.ResponseWriter, req *http.Request) {
 				sess := session.GetSession(req)
 				raw, err := sess.RegenerateID(resp, req)
@@ -115,7 +119,9 @@ func Test_PostgresProvider(t *testing.T) {
 			c := chi.NewRouter()
 			opt2 := opt
 			opt2.Gclifetime = 1
-			c.Use(session.Sessioner(opt2))
+			sessioner, err := session.Sessioner(opt2)
+			So(err, ShouldBeNil)
+			c.Use(sessioner)
 
 			c.Get("/", func(resp http.ResponseWriter, req *http.Request) {
 				sess := session.GetSession(req)
@@ -130,7 +136,9 @@ func Test_PostgresProvider(t *testing.T) {
 
 				time.Sleep(2 * time.Second)
 				sess.GC()
-				So(sess.Count(), ShouldEqual, 0)
+				count, err := sess.Count()
+				So(count, ShouldEqual, 0)
+				So(err, ShouldBeNil)
 			})
 
 			resp := httptest.NewRecorder()

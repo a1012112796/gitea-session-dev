@@ -143,12 +143,12 @@ func (p *MemProvider) Read(sid string) (_ RawStore, err error) {
 }
 
 // Exist returns true if session with given ID exists.
-func (p *MemProvider) Exist(sid string) bool {
+func (p *MemProvider) Exist(sid string) (bool, error) {
 	p.lock.RLock()
 	defer p.lock.RUnlock()
 
 	_, ok := p.data[sid]
-	return ok
+	return ok, nil
 }
 
 // Destroy deletes a session by session ID.
@@ -168,7 +168,7 @@ func (p *MemProvider) Destroy(sid string) error {
 
 // Regenerate regenerates a session store from old session ID to new one.
 func (p *MemProvider) Regenerate(oldsid, sid string) (RawStore, error) {
-	if p.Exist(sid) {
+	if exist, _ := p.Exist(sid); exist {
 		return nil, fmt.Errorf("new sid '%s' already exists", sid)
 	}
 
@@ -190,8 +190,8 @@ func (p *MemProvider) Regenerate(oldsid, sid string) (RawStore, error) {
 }
 
 // Count counts and returns number of sessions.
-func (p *MemProvider) Count() int {
-	return p.list.Len()
+func (p *MemProvider) Count() (int, error) {
+	return p.list.Len(), nil
 }
 
 // GC calls GC to clean expired sessions.

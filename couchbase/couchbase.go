@@ -158,16 +158,16 @@ func (p *CouchbaseProvider) Read(sid string) (session.RawStore, error) {
 }
 
 // Exist returns true if session with given ID exists.
-func (p *CouchbaseProvider) Exist(sid string) bool {
+func (p *CouchbaseProvider) Exist(sid string) (bool, error) {
 	p.b = p.getBucket()
 	defer p.b.Close()
 
 	var doc []byte
 
 	if err := p.b.Get(sid, &doc); err != nil || doc == nil {
-		return false
+		return false, nil
 	} else {
-		return true
+		return true, nil
 	}
 }
 
@@ -214,9 +214,9 @@ func (p *CouchbaseProvider) Regenerate(oldsid, sid string) (session.RawStore, er
 }
 
 // Count counts and returns number of sessions.
-func (p *CouchbaseProvider) Count() int {
+func (p *CouchbaseProvider) Count() (int, error) {
 	// FIXME
-	return 0
+	return 0, nil
 }
 
 // GC calls GC to clean expired sessions.

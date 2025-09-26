@@ -147,13 +147,13 @@ func (p *PostgresProvider) Read(sid string) (session.RawStore, error) {
 }
 
 // Exist returns true if session with given ID exists.
-func (p *PostgresProvider) Exist(sid string) bool {
+func (p *PostgresProvider) Exist(sid string) (bool, error) {
 	var data []byte
 	err := p.c.QueryRow("SELECT data FROM session WHERE key=$1", sid).Scan(&data)
 	if err != nil && err != sql.ErrNoRows {
-		panic("session/postgres: error checking existence: " + err.Error())
+		return false, fmt.Errorf("session/postgres: error checking existence: %w", err)
 	}
-	return err != sql.ErrNoRows
+	return err != sql.ErrNoRows, nil
 }
 
 // Destroy deletes a session by session ID.
@@ -164,15 +164,19 @@ func (p *PostgresProvider) Destroy(sid string) error {
 
 // Regenerate regenerates a session store from old session ID to new one.
 func (p *PostgresProvider) Regenerate(oldsid, sid string) (_ session.RawStore, err error) {
-	if p.Exist(sid) {
+	if exist, err := p.Exist(sid); err == nil && exist {
 		return nil, fmt.Errorf("new sid '%s' already exists", sid)
+	} else if err != nil {
+		return nil, err
 	}
 
-	if !p.Exist(oldsid) {
+	if exist, err := p.Exist(oldsid); err == nil && !exist {
 		if _, err = p.c.Exec("INSERT INTO session(key,data,expiry) VALUES($1,$2,$3)",
 			oldsid, "", time.Now().Unix()); err != nil {
 			return nil, err
 		}
+	} else if err != nil {
+		return nil, err
 	}
 
 	if _, err = p.c.Exec("UPDATE session SET key=$1 WHERE key=$2", sid, oldsid); err != nil {
@@ -183,11 +187,11 @@ func (p *PostgresProvider) Regenerate(oldsid, sid string) (_ session.RawStore, e
 }
 
 // Count counts and returns number of sessions.
-func (p *PostgresProvider) Count() (total int) {
-	if err := p.c.QueryRow("SELECT COUNT(*) AS NUM FROM session").Scan(&total); err != nil {
-		panic("session/postgres: error counting records: " + err.Error())
+func (p *PostgresProvider) Count() (total int, err error) {
+	if err = p.c.QueryRow("SELECT COUNT(*) AS NUM FROM session").Scan(&total); err != nil {
+		return 0, fmt.Errorf("session/postgres: error counting records: %w", err)
 	}
-	return total
+	return total, nil
 }
 
 // GC calls GC to clean expired sessions.

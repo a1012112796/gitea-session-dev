@@ -92,7 +92,7 @@ func (s *FileStore) Release() error {
 		return err
 	}
 
-	return ioutil.WriteFile(s.p.filepath(s.sid), data, 0600)
+	return ioutil.WriteFile(s.p.filepath(s.sid), data, 0o600)
 }
 
 // Flush deletes all session data.
@@ -127,7 +127,7 @@ func (p *FileProvider) filepath(sid string) string {
 // Read returns raw session store by session ID.
 func (p *FileProvider) Read(sid string) (_ RawStore, err error) {
 	filename := p.filepath(sid)
-	if err = os.MkdirAll(path.Dir(filename), 0700); err != nil {
+	if err = os.MkdirAll(path.Dir(filename), 0o700); err != nil {
 		return nil, err
 	}
 	p.lock.RLock()
@@ -143,7 +143,7 @@ func (p *FileProvider) Read(sid string) (_ RawStore, err error) {
 		ok = (modTime + p.maxlifetime) >= time.Now().Unix()
 	}
 	if ok {
-		f, err = os.OpenFile(filename, os.O_RDONLY, 0600)
+		f, err = os.OpenFile(filename, os.O_RDONLY, 0o600)
 	} else {
 		f, err = os.Create(filename)
 	}
@@ -177,10 +177,10 @@ func (p *FileProvider) Read(sid string) (_ RawStore, err error) {
 }
 
 // Exist returns true if session with given ID exists.
-func (p *FileProvider) Exist(sid string) bool {
+func (p *FileProvider) Exist(sid string) (bool, error) {
 	p.lock.RLock()
 	defer p.lock.RUnlock()
-	return com.IsFile(p.filepath(sid))
+	return com.IsFile(p.filepath(sid)), nil
 }
 
 // Destroy deletes a session by session ID.
@@ -205,15 +205,15 @@ func (p *FileProvider) regenerate(oldsid, sid string) (err error) {
 		if err != nil {
 			return err
 		}
-		if err = os.MkdirAll(path.Dir(oldname), 0700); err != nil {
+		if err = os.MkdirAll(path.Dir(oldname), 0o700); err != nil {
 			return err
 		}
-		if err = ioutil.WriteFile(oldname, data, 0600); err != nil {
+		if err = ioutil.WriteFile(oldname, data, 0o600); err != nil {
 			return err
 		}
 	}
 
-	if err = os.MkdirAll(path.Dir(filename), 0700); err != nil {
+	if err = os.MkdirAll(path.Dir(filename), 0o700); err != nil {
 		return err
 	}
 	if err = os.Rename(oldname, filename); err != nil {
@@ -232,7 +232,7 @@ func (p *FileProvider) Regenerate(oldsid, sid string) (_ RawStore, err error) {
 }
 
 // Count counts and returns number of sessions.
-func (p *FileProvider) Count() int {
+func (p *FileProvider) Count() (int, error) {
 	count := 0
 	if err := filepath.Walk(p.rootPath, func(path string, fi os.FileInfo, err error) error {
 		if err != nil {
@@ -244,10 +244,9 @@ func (p *FileProvider) Count() int {
 		}
 		return nil
 	}); err != nil {
-		log.Printf("error counting session files: %v", err)
-		return 0
+		return 0, fmt.Errorf("error counting session files: %w", err)
 	}
-	return count
+	return count, nil
 }
 
 // GC calls GC to clean expired sessions.

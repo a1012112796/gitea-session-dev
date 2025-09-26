@@ -144,10 +144,12 @@ func (p *LedisProvider) Init(expire int64, configs string) error {
 
 // Read returns raw session store by session ID.
 func (p *LedisProvider) Read(sid string) (session.RawStore, error) {
-	if !p.Exist(sid) {
+	if exist, err := p.Exist(sid); err == nil && !exist {
 		if err := p.c.Set([]byte(sid), []byte("")); err != nil {
 			return nil, err
 		}
+	} else if err != nil {
+		return nil, err
 	}
 
 	var kv map[interface{}]interface{}
@@ -168,9 +170,9 @@ func (p *LedisProvider) Read(sid string) (session.RawStore, error) {
 }
 
 // Exist returns true if session with given ID exists.
-func (p *LedisProvider) Exist(sid string) bool {
+func (p *LedisProvider) Exist(sid string) (bool, error) {
 	count, err := p.c.Exists([]byte(sid))
-	return err == nil && count > 0
+	return count > 0, err
 }
 
 // Destroy deletes a session by session ID.
@@ -181,17 +183,21 @@ func (p *LedisProvider) Destroy(sid string) error {
 
 // Regenerate regenerates a session store from old session ID to new one.
 func (p *LedisProvider) Regenerate(oldsid, sid string) (_ session.RawStore, err error) {
-	if p.Exist(sid) {
+	if exist, err := p.Exist(sid); err == nil && exist {
 		return nil, fmt.Errorf("new sid '%s' already exists", sid)
+	} else if err != nil {
+		return nil, err
 	}
 
 	kvs := make([]byte, 0)
-	if p.Exist(oldsid) {
+	if exist, err := p.Exist(oldsid); err == nil && exist {
 		if kvs, err = p.c.Get([]byte(oldsid)); err != nil {
 			return nil, err
 		} else if _, err = p.c.Del([]byte(oldsid)); err != nil {
 			return nil, err
 		}
+	} else if err != nil {
+		return nil, err
 	}
 	if err = p.c.SetEX([]byte(sid), p.expire, kvs); err != nil {
 		return nil, err
@@ -211,9 +217,9 @@ func (p *LedisProvider) Regenerate(oldsid, sid string) (_ session.RawStore, err 
 }
 
 // Count counts and returns number of sessions.
-func (p *LedisProvider) Count() int {
+func (p *LedisProvider) Count() (int, error) {
 	// FIXME: how come this library does not have DbSize() method?
-	return -1
+	return -1, nil
 }
 
 // GC calls GC to clean expired sessions.
