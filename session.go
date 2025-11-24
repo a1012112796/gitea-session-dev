@@ -18,6 +18,7 @@ package session
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -370,7 +371,9 @@ func NewManager(name string, opt Options) (*Manager, error) {
 
 // sessionID generates a new session ID with rand string, unix nano time, remote addr by hash function.
 func (m *Manager) sessionID() string {
-	return hex.EncodeToString(generateRandomKey(m.opt.IDLength / 2))
+	buf := make([]byte, m.opt.IDLength/2)
+	_, _ = rand.Read(buf) // it never fails
+	return hex.EncodeToString(buf)
 }
 
 // validSessionID tests whether a provided session ID is a valid session ID.

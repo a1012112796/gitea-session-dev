@@ -17,14 +17,13 @@ package session
 
 import (
 	"fmt"
-	"strings"
+	"strconv"
 	"sync"
 
 	"gitea.com/go-chi/session"
+	"gitea.com/go-chi/session/util"
 	"github.com/siddontang/ledisdb/config"
 	"github.com/siddontang/ledisdb/ledis"
-	"github.com/unknwon/com"
-	"gopkg.in/ini.v1"
 )
 
 // LedisStore represents a ledis session store implementation.
@@ -116,19 +115,14 @@ type LedisProvider struct {
 func (p *LedisProvider) Init(expire int64, configs string) error {
 	p.expire = expire
 
-	cfg, err := ini.Load([]byte(strings.Replace(configs, ",", "\n", -1)))
-	if err != nil {
-		return err
-	}
-
 	db := 0
 	opt := new(config.Config)
-	for k, v := range cfg.Section("").KeysHash() {
+	for k, v := range util.ParseLineConfig(configs) {
 		switch k {
 		case "data_dir":
 			opt.DataDir = v
 		case "db":
-			db = com.StrTo(v).MustInt()
+			db, _ = strconv.Atoi(v)
 		default:
 			return fmt.Errorf("session/ledis: unsupported option '%s'", k)
 		}

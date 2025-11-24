@@ -11,8 +11,6 @@ require (
 	github.com/lib/pq v1.2.0
 	github.com/siddontang/ledisdb v0.0.0-20190202134119-8ceb77e66a92
 	github.com/smartystreets/goconvey v0.0.0-20190731233626-505e41936337
-	github.com/unknwon/com v1.0.1
-	gopkg.in/ini.v1 v1.62.0
 )
 
 require (

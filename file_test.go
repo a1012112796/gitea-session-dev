@@ -15,8 +15,7 @@
 package session
 
 import (
-	"os"
-	"path"
+	"path/filepath"
 	"testing"
 
 	. "github.com/smartystreets/goconvey/convey"
@@ -24,8 +23,7 @@ import (
 
 func Test_FileProvider(t *testing.T) {
 	Convey("Test file session provider", t, func() {
-		dir := path.Join(os.TempDir(), "data/sessions")
-		os.RemoveAll(dir)
+		dir := filepath.Join(t.TempDir(), "data/sessions")
 		testProvider(Options{
 			Provider:       "file",
 			ProviderConfig: dir,

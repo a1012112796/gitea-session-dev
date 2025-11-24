@@ -21,12 +21,9 @@ import (
 	"io/ioutil"
 	"log"
 	"os"
-	"path"
 	"path/filepath"
 	"sync"
 	"time"
-
-	"github.com/unknwon/com"
 )
 
 // FileStore represents a file session store implementation.
@@ -115,19 +112,19 @@ type FileProvider struct {
 func (p *FileProvider) Init(maxlifetime int64, rootPath string) error {
 	p.lock.Lock()
 	p.maxlifetime = maxlifetime
-	p.rootPath = rootPath
+	p.rootPath = filepath.Clean(rootPath)
 	p.lock.Unlock()
 	return nil
 }
 
 func (p *FileProvider) filepath(sid string) string {
-	return path.Join(p.rootPath, string(sid[0]), string(sid[1]), sid)
+	return filepath.Join(p.rootPath, filepath.Join(string(sid[0]), string(sid[1]), sid))
 }
 
 // Read returns raw session store by session ID.
 func (p *FileProvider) Read(sid string) (_ RawStore, err error) {
 	filename := p.filepath(sid)
-	if err = os.MkdirAll(path.Dir(filename), 0o700); err != nil {
+	if err = os.MkdirAll(filepath.Dir(filename), 0o700); err != nil {
 		return nil, err
 	}
 	p.lock.RLock()
@@ -135,11 +132,12 @@ func (p *FileProvider) Read(sid string) (_ RawStore, err error) {
 
 	var f *os.File
 	ok := false
-	if com.IsFile(filename) {
-		modTime, err := com.FileMTime(filename)
-		if err != nil {
-			return nil, err
+	stat, _ := os.Lstat(filename)
+	if stat != nil {
+		if !stat.Mode().IsRegular() {
+			return nil, fmt.Errorf("session file %s is not a regular file", filename)
 		}
+		modTime := stat.ModTime().Unix()
 		ok = (modTime + p.maxlifetime) >= time.Now().Unix()
 	}
 	if ok {
@@ -180,7 +178,8 @@ func (p *FileProvider) Read(sid string) (_ RawStore, err error) {
 func (p *FileProvider) Exist(sid string) (bool, error) {
 	p.lock.RLock()
 	defer p.lock.RUnlock()
-	return com.IsFile(p.filepath(sid)), nil
+	stat, _ := os.Lstat(p.filepath(sid))
+	return stat != nil, nil
 }
 
 // Destroy deletes a session by session ID.
@@ -195,17 +194,17 @@ func (p *FileProvider) regenerate(oldsid, sid string) (err error) {
 	defer p.lock.Unlock()
 
 	filename := p.filepath(sid)
-	if com.IsExist(filename) {
+	if stat, _ := os.Lstat(filename); stat != nil {
 		return fmt.Errorf("new sid '%s' already exists", sid)
 	}
 
 	oldname := p.filepath(oldsid)
-	if !com.IsFile(oldname) {
+	if stat, _ := os.Lstat(oldname); stat == nil {
 		data, err := EncodeGob(make(map[interface{}]interface{}))
 		if err != nil {
 			return err
 		}
-		if err = os.MkdirAll(path.Dir(oldname), 0o700); err != nil {
+		if err = os.MkdirAll(filepath.Dir(oldname), 0o700); err != nil {
 			return err
 		}
 		if err = ioutil.WriteFile(oldname, data, 0o600); err != nil {
@@ -213,7 +212,7 @@ func (p *FileProvider) regenerate(oldsid, sid string) (err error) {
 		}
 	}
 
-	if err = os.MkdirAll(path.Dir(filename), 0o700); err != nil {
+	if err = os.MkdirAll(filepath.Dir(filename), 0o700); err != nil {
 		return err
 	}
 	if err = os.Rename(oldname, filename); err != nil {
@@ -254,7 +253,7 @@ func (p *FileProvider) GC() {
 	p.lock.RLock()
 	defer p.lock.RUnlock()
 
-	if !com.IsExist(p.rootPath) {
+	if stat, _ := os.Stat(p.rootPath); stat == nil || !stat.IsDir() {
 		return
 	}
 

@@ -18,14 +18,13 @@ package session
 import (
 	"context"
 	"fmt"
-	"strings"
+	"strconv"
 	"sync"
 	"time"
 
 	"gitea.com/go-chi/session"
+	"gitea.com/go-chi/session/util"
 	"github.com/go-redis/redis/v8"
-	"github.com/unknwon/com"
-	"gopkg.in/ini.v1"
 )
 
 // since we do not use context define global once
@@ -121,15 +120,10 @@ func (p *RedisProvider) Init(maxlifetime int64, configs string) (err error) {
 		return err
 	}
 
-	cfg, err := ini.Load([]byte(strings.Replace(configs, ",", "\n", -1)))
-	if err != nil {
-		return err
-	}
-
 	opt := &redis.Options{
 		Network: "tcp",
 	}
-	for k, v := range cfg.Section("").KeysHash() {
+	for k, v := range util.ParseLineConfig(configs) {
 		switch k {
 		case "network":
 			opt.Network = v
@@ -138,9 +132,9 @@ func (p *RedisProvider) Init(maxlifetime int64, configs string) (err error) {
 		case "password":
 			opt.Password = v
 		case "db":
-			opt.DB = com.StrTo(v).MustInt()
+			opt.DB, _ = strconv.Atoi(v)
 		case "pool_size":
-			opt.PoolSize = com.StrTo(v).MustInt()
+			opt.PoolSize, _ = strconv.Atoi(v)
 		case "idle_timeout":
 			opt.IdleTimeout, err = time.ParseDuration(v + "s")
 			if err != nil {
