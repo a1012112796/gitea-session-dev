@@ -22,6 +22,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -245,7 +246,9 @@ func Sessioner(options ...Options) (func(next http.Handler) http.Handler, error)
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			sess, err := manager.Start(w, req)
 			if err != nil {
-				panic("session(start): " + err.Error())
+				log.Print("session(start):", err.Error())
+				w.WriteHeader(http.StatusInternalServerError)
+				return
 			}
 
 			s := store{
@@ -262,7 +265,7 @@ func Sessioner(options ...Options) (func(next http.Handler) http.Handler, error)
 			}
 
 			if err = s.RawStore.Release(); err != nil {
-				panic("session(release): " + err.Error())
+				log.Print("session(release):", err.Error())
 			}
 		})
 	}, nil
