@@ -27,6 +27,9 @@ import (
 	"net/url"
 	"reflect"
 	"time"
+
+	"gitea.com/go-chi/session/core"
+	"gitea.com/go-chi/session/index"
 )
 
 const version = "0.7.0"
@@ -37,35 +40,10 @@ func Version() string {
 }
 
 // RawStore is the interface that operates the session data.
-type RawStore interface {
-	// Set sets value to given key in session.
-	Set(interface{}, interface{}) error
-	// Get gets value by given key in session.
-	Get(interface{}) interface{}
-	// Delete deletes a key from session.
-	Delete(interface{}) error
-	// ID returns current session ID.
-	ID() string
-	// Release releases session resource and save data to provider.
-	Release() error
-	// Flush deletes all session data.
-	Flush() error
-}
+type RawStore = core.RawStore
 
 // Store is the interface that contains all data for one session process with specific ID.
-type Store interface {
-	RawStore
-	// Read returns raw session store by session ID.
-	Read(string) (RawStore, error)
-	// Destroy deletes a session.
-	Destroy(http.ResponseWriter, *http.Request) error
-	// RegenerateID regenerates a session store from old session ID to new one.
-	RegenerateID(http.ResponseWriter, *http.Request) (RawStore, error)
-	// Count counts and returns number of sessions.
-	Count() (int, error)
-	// GC calls GC to clean expired sessions.
-	GC()
-}
+type Store = core.Store
 
 type store struct {
 	RawStore
@@ -102,6 +80,8 @@ type Options struct {
 	IgnoreReleaseForWebSocket bool
 	// FlashEncryptionKey sets the encryption key for flash messages
 	FlashEncryptionKey string
+
+	IndexerOptions index.SessionIndexerOptions
 }
 
 // PrepareOptions gives some default values for options
@@ -141,6 +121,8 @@ func PrepareOptions(options []Options) Options {
 	if len(opt.FlashEncryptionKey) == 0 {
 		opt.FlashEncryptionKey, _ = NewSecret()
 	}
+
+	opt.IndexerOptions.SetDefaults()
 
 	return opt
 }
@@ -278,7 +260,13 @@ func GetSession(req *http.Request) Store {
 	return sess
 }
 
-// RegenerateSession
+// RegenerateSession rotates the session ID of the request's session in place,
+// so that the store already held in the request context keeps working.
+//
+// Prefer this over calling Store.RegenerateID directly: RegenerateID returns an
+// unwrapped store and leaves the context holding the old one, which the
+// middleware would then Release — writing the retired session back out and,
+// with indexing on, re-registering its sid.
 func RegenerateSession(resp http.ResponseWriter, req *http.Request) (Store, error) {
 	sess, ok := GetSession(req).(*store)
 	if !ok {
@@ -294,27 +282,18 @@ func RegenerateSession(resp http.ResponseWriter, req *http.Request) (Store, erro
 	if err != nil {
 		return nil, err
 	}
+
+	// Re-wrap so that the next Release will sync the index.
+	if sess.Indexer != nil {
+		store = sess.Indexer.WrapRawStore(store)
+	}
+
 	sess.RawStore = store
 	return sess, nil
 }
 
 // Provider is the interface that provides session manipulations.
-type Provider interface {
-	// Init initializes session provider.
-	Init(gclifetime int64, config string) error
-	// Read returns raw session store by session ID.
-	Read(sid string) (RawStore, error)
-	// Exist returns true if session with given ID exists.
-	Exist(sid string) (bool, error)
-	// Destroy deletes a session by session ID.
-	Destroy(sid string) error
-	// Regenerate regenerates a session store from old session ID to new one.
-	Regenerate(oldsid, sid string) (RawStore, error)
-	// Count counts and returns number of sessions.
-	Count() (int, error)
-	// GC calls GC to clean expired sessions.
-	GC()
-}
+type Provider = core.Provider
 
 var providers = make(map[string]func() Provider)
 
@@ -357,6 +336,9 @@ func RegisterFn(name string, providerfn func() Provider) {
 type Manager struct {
 	provider Provider
 	opt      Options
+
+	// Indexer is non-nil when EnableIndex is true.
+	Indexer index.SessionIndexer
 }
 
 // NewManager creates and returns a new session manager by given provider name and configuration.
@@ -369,7 +351,27 @@ func NewManager(name string, opt Options) (*Manager, error) {
 
 	p := fn()
 
-	return &Manager{p, opt}, p.Init(opt.Maxlifetime, opt.ProviderConfig)
+	// NewManager is exported and may be called without going through
+	// PrepareOptions, so normalise here too — a zero MaxIndexSize is a literal
+	// cap of zero, not "unlimited", and would silently disable indexing.
+	opt.IndexerOptions.SetDefaults()
+
+	manager := &Manager{p, opt, nil}
+
+	if err := p.Init(opt.Maxlifetime, opt.ProviderConfig); err != nil {
+		return nil, err
+	}
+
+	if opt.IndexerOptions.EnableIndex {
+		indexProvider, ok := p.(index.ProviderSupportIndex)
+		if !ok {
+			return nil, fmt.Errorf("session: provider '%s' does not support session index", name)
+		}
+
+		manager.Indexer = index.NewSessionIndexer(opt.IndexerOptions, indexProvider)
+	}
+
+	return manager, nil
 }
 
 // sessionID generates a new session ID with rand string, unix nano time, remote addr by hash function.
@@ -403,7 +405,14 @@ func (m *Manager) Start(resp http.ResponseWriter, req *http.Request) (RawStore, 
 	valid, _ := m.validSessionID(sid)
 	if len(sid) > 0 && valid {
 		if exist, err := m.provider.Exist(sid); err == nil && exist {
-			return m.provider.Read(sid)
+			store, err := m.provider.Read(sid)
+			if err != nil {
+				return nil, err
+			}
+			if m.Indexer != nil {
+				store = m.Indexer.OnStart(store)
+			}
+			return store, nil
 		} else if err != nil {
 			return nil, err
 		}
@@ -429,6 +438,10 @@ func (m *Manager) Start(resp http.ResponseWriter, req *http.Request) (RawStore, 
 	}
 	http.SetCookie(resp, cookie)
 	req.AddCookie(cookie)
+
+	if m.Indexer != nil {
+		sess = m.Indexer.OnStart(sess)
+	}
 	return sess, nil
 }
 
@@ -453,9 +466,16 @@ func (m *Manager) Destroy(resp http.ResponseWriter, req *http.Request) error {
 		return err
 	}
 
-	if err := m.provider.Destroy(sid); err != nil {
+	var err error
+	if m.Indexer != nil {
+		err = m.Indexer.DestroySidWithIndex(sid)
+	} else {
+		err = m.provider.Destroy(sid)
+	}
+	if err != nil {
 		return err
 	}
+
 	cookie := &http.Cookie{
 		Name:     m.opt.CookieName,
 		Domain:   m.opt.Domain,
@@ -470,6 +490,32 @@ func (m *Manager) Destroy(resp http.ResponseWriter, req *http.Request) error {
 	return nil
 }
 
+// DestroySessionByID destroys the session identified by sid and removes its
+// index entry. It does not touch cookies — the sid comes from the caller
+// (typically from ListStoreByIndexer's ID()).
+func (m *Manager) DestroySessionByID(sid string, indexValue interface{}) error {
+	if _, err := m.validSessionID(sid); err != nil {
+		return err
+	}
+
+	if m.Indexer == nil {
+		return fmt.Errorf("session: provider does not support session index")
+	}
+
+	return m.Indexer.DestroySessionByID(sid, indexValue)
+}
+
+// ListStoreByIndexer returns the live sessions registered under indexValue,
+// as read-only handles. Requires EnableIndex and a provider implementing
+// index.ProviderSupportIndex.
+func (m *Manager) ListStoreByIndexer(indexValue interface{}) ([]core.RawStoreReadOnly, error) {
+	if m.Indexer == nil {
+		return nil, fmt.Errorf("session: provider does not support session index")
+	}
+
+	return m.Indexer.ListStoreByIndexer(indexValue)
+}
+
 // RegenerateID regenerates a session store from old session ID to new one.
 func (m *Manager) RegenerateID(resp http.ResponseWriter, req *http.Request) (sess RawStore, err error) {
 	sid := m.sessionID()
@@ -478,10 +524,16 @@ func (m *Manager) RegenerateID(resp http.ResponseWriter, req *http.Request) (ses
 	if err != nil {
 		return nil, err
 	}
-	sess, err = m.provider.Regenerate(oldsid, sid)
+
+	if m.Indexer != nil {
+		sess, err = m.Indexer.OnRegenerateID(oldsid, sid, m.provider.Regenerate)
+	} else {
+		sess, err = m.provider.Regenerate(oldsid, sid)
+	}
 	if err != nil {
 		return nil, err
 	}
+
 	cookie := &http.Cookie{
 		Name:     m.opt.CookieName,
 		Value:    sid,
@@ -496,6 +548,7 @@ func (m *Manager) RegenerateID(resp http.ResponseWriter, req *http.Request) (ses
 	}
 	http.SetCookie(resp, cookie)
 	req.AddCookie(cookie)
+
 	return sess, nil
 }
 
@@ -507,6 +560,9 @@ func (m *Manager) Count() (int, error) {
 // GC starts GC job in a certain period.
 func (m *Manager) GC() {
 	m.provider.GC()
+	if m.Indexer != nil {
+		m.Indexer.GC()
+	}
 }
 
 // startGC starts GC job in a certain period.
@@ -518,4 +574,17 @@ func (m *Manager) startGC() {
 // SetSecure indicates whether to set cookie with HTTPS or not.
 func (m *Manager) SetSecure(secure bool) {
 	m.opt.Secure = secure
+}
+
+// IsProviderSupportIndex reports whether provider implements the ProviderSupportIndex interface,
+// which is required for indexing to work.
+func IsProviderSupportIndex(provider string) bool {
+	fn, ok := providers[provider]
+	if !ok {
+		return false
+	}
+
+	p := fn()
+	_, ok = p.(index.ProviderSupportIndex)
+	return ok
 }

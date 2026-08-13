@@ -20,6 +20,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	cmap "github.com/orcaman/concurrent-map/v2"
 )
 
 // MemStore represents a in-memory session store implementation.
@@ -28,6 +30,7 @@ type MemStore struct {
 	lock       sync.RWMutex
 	data       map[interface{}]interface{}
 	lastAccess time.Time
+	createdAt  time.Time
 }
 
 // NewMemStore creates and returns a memory session store.
@@ -36,6 +39,7 @@ func NewMemStore(sid string) *MemStore {
 		sid:        sid,
 		data:       make(map[interface{}]interface{}),
 		lastAccess: time.Now(),
+		createdAt:  time.Now(),
 	}
 }
 
@@ -91,6 +95,10 @@ type MemProvider struct {
 	data        map[string]*list.Element
 	// A priority list whose lastAccess newer gets higer priority.
 	list *list.List
+	// idx stores index nodes: IndexKey -> list of session IDs.
+	// Keys are stored as string (IndexKey is a string type);
+	// protected by the ConcurrentMap's built-in sharded locks.
+	idx cmap.ConcurrentMap[string, []string]
 }
 
 // Init initializes memory session provider.
@@ -99,6 +107,7 @@ func (p *MemProvider) Init(maxLifetime int64, _ string) error {
 	p.list = list.New()
 	p.data = make(map[string]*list.Element)
 	p.maxLifetime = maxLifetime
+	p.idx = cmap.New[[]string]()
 	p.lock.Unlock()
 	return nil
 }
@@ -120,10 +129,13 @@ func (p *MemProvider) update(sid string) error {
 func (p *MemProvider) Read(sid string) (_ RawStore, err error) {
 	p.lock.RLock()
 	e, ok := p.data[sid]
+	// lastAccess is written by update under p.lock, so decide liveness here
+	// rather than after the unlock.
+	alive := ok && (e.Value.(*MemStore).lastAccess.Unix()+p.maxLifetime) >= time.Now().Unix()
 	p.lock.RUnlock()
 
 	// Only restore if the session is still alive.
-	if ok && (e.Value.(*MemStore).lastAccess.Unix()+p.maxLifetime) >= time.Now().Unix() {
+	if alive {
 		if err = p.update(sid); err != nil {
 			return nil, err
 		}

@@ -25,3 +25,9 @@ func Test_MemProvider(t *testing.T) {
 		testProvider(Options{})
 	})
 }
+
+func Test_MemProvider_Index(t *testing.T) {
+	Convey("Test memory session index", t, func() {
+		testIndexProvider(Options{})
+	})
+}

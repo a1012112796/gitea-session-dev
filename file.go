@@ -28,10 +28,11 @@ import (
 
 // FileStore represents a file session store implementation.
 type FileStore struct {
-	p    *FileProvider
-	sid  string
-	lock sync.RWMutex
-	data map[interface{}]interface{}
+	p         *FileProvider
+	sid       string
+	lock      sync.RWMutex
+	data      map[interface{}]interface{}
+	createdAt int64 // UnixNano, 0 means not set yet
 }
 
 // NewFileStore creates and returns a file session store.
@@ -40,6 +41,16 @@ func NewFileStore(p *FileProvider, sid string, kv map[interface{}]interface{}) *
 		p:    p,
 		sid:  sid,
 		data: kv,
+	}
+}
+
+// newFileStoreWithCreatedAt creates a file session store with a known creation time.
+func newFileStoreWithCreatedAt(p *FileProvider, sid string, kv map[interface{}]interface{}, createdAt int64) *FileStore {
+	return &FileStore{
+		p:         p,
+		sid:       sid,
+		data:      kv,
+		createdAt: createdAt,
 	}
 }
 
@@ -79,12 +90,17 @@ func (s *FileStore) Release() error {
 	s.p.lock.Lock()
 	defer s.p.lock.Unlock()
 
-	// Skip encoding if the data is empty
-	if len(s.data) == 0 {
-		return nil
+	// Ensure creation time is set (first write wins).
+	if s.createdAt == 0 {
+		s.createdAt = time.Now().UnixNano()
 	}
+	s.data[reservedCreateAtKey] = s.createdAt
 
 	data, err := EncodeGob(s.data)
+
+	// Remove reserved key so it stays invisible to callers.
+	delete(s.data, reservedCreateAtKey)
+
 	if err != nil {
 		return err
 	}
@@ -171,7 +187,8 @@ func (p *FileProvider) Read(sid string) (_ RawStore, err error) {
 			kv = make(map[interface{}]interface{})
 		}
 	}
-	return NewFileStore(p, sid, kv), nil
+	createdAt := extractReservedKeys(kv)
+	return newFileStoreWithCreatedAt(p, sid, kv, createdAt), nil
 }
 
 // Exist returns true if session with given ID exists.
@@ -231,13 +248,17 @@ func (p *FileProvider) Regenerate(oldsid, sid string) (_ RawStore, err error) {
 }
 
 // Count counts and returns number of sessions.
+// Index files under __index__/ are excluded.
 func (p *FileProvider) Count() (int, error) {
 	count := 0
+	indexRoot := p.indexRoot()
 	if err := filepath.Walk(p.rootPath, func(path string, fi os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
-
+		if fi.IsDir() && path == indexRoot {
+			return filepath.SkipDir
+		}
 		if !fi.IsDir() {
 			count++
 		}
@@ -249,6 +270,7 @@ func (p *FileProvider) Count() (int, error) {
 }
 
 // GC calls GC to clean expired sessions.
+// Index files under __index__/ are excluded.
 func (p *FileProvider) GC() {
 	p.lock.RLock()
 	defer p.lock.RUnlock()
@@ -257,11 +279,14 @@ func (p *FileProvider) GC() {
 		return
 	}
 
+	indexRoot := p.indexRoot()
 	if err := filepath.Walk(p.rootPath, func(path string, fi os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
-
+		if fi.IsDir() && path == indexRoot {
+			return filepath.SkipDir
+		}
 		if !fi.IsDir() &&
 			(fi.ModTime().Unix()+p.maxlifetime) < time.Now().Unix() {
 			return os.Remove(path)

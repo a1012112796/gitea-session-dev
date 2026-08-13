@@ -30,3 +30,13 @@ func Test_FileProvider(t *testing.T) {
 		})
 	})
 }
+
+func Test_FileProvider_Index(t *testing.T) {
+	Convey("Test file session provider with index", t, func() {
+		dir := filepath.Join(t.TempDir(), "data/sessions")
+		testIndexProvider(Options{
+			Provider:       "file",
+			ProviderConfig: dir,
+		})
+	})
+}
